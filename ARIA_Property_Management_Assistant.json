@@ -1,0 +1,2310 @@
+{
+  "name": "ARIA - Property ManagementAssistant",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.5,
+      "position": [
+        -2928,
+        -704
+      ],
+      "id": "1738ffac-cd6a-4658-a715-36cfb6bfe75e",
+      "name": "Telegram Trigger"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "1ac049d4-6fb9-4761-b496-29fe27871beb",
+              "leftValue": "={{ String($json.message.from.id) }}",
+              "rightValue": "YOUR_TELEGRAM_USER_ID",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        -2624,
+        -688
+      ],
+      "id": "3b13df5f-b47c-41a7-8ec8-e8c18d676712",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Telegram Trigger').item.json.message.chat.id }}",
+        "text": "Uy, hindi ka authorized to use this bot, ha. Sorry na, pero hindi pwede, like, talaga.",
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -2448,
+        -432
+      ],
+      "id": "5dda3fea-2cea-4e8d-b975-48f9c0aa6b3a",
+      "name": "Send a text message1"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Properties",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        -1760,
+        480
+      ],
+      "id": "4bd630b3-c465-46d7-917b-f7c423042092",
+      "name": "Get row(s) in sheet"
+    },
+    {
+      "parameters": {
+        "jsCode": "const trigger = $('Telegram Trigger').first().json.message;\nconst chat_id = trigger.chat.id;\nconst original = trigger.text || '';\nconst rows = $input.all().map(i => i.json);\n\n// Sagot ng AI (kung meron). Kapag nag-error o UNKNOWN, hindi ito gagamitin.\nlet ai = '';\ntry { ai = String($('Basic LLM Chain').first().json.text || '').trim(); } catch (e) { ai = ''; }\nconst aiUsable = ai && ai.length < 200 && ai.toUpperCase() !== 'UNKNOWN';\n\nconst peso = n => '₱' + Number(n).toLocaleString('en-PH');\nconst toNum = (n, unit) => {\n  const v = parseFloat(n);\n  if (!unit) return v;\n  if (/^(MILLION|MILYON|M)$/.test(unit)) return v * 1e6;\n  if (unit === 'K') return v * 1e3;\n  return v;\n};\nconst ID_RE = /PH(?:ASE)?\\s*(\\d+)[-\\s]*(?:BLK|BLOCK|B)[-\\s]*(\\d+)[-\\s]*(?:LOT|L)[-\\s]*(\\d+)/g;\nconst toId = m => `PH${parseInt(m[1])}-BLK${parseInt(m[2])}-L${parseInt(m[3])}`;\n\n// Ibabalik ang sagot (string), o null kung hindi naintindihan ang command.\nfunction handle(raw) {\n  const text = raw.toUpperCase();\n\n  // ===== 1. COMPARE =====\n  if (/COMPARE|KUMPARA|\\bVS\\b/.test(text)) {\n    const ids = [...new Set([...text.matchAll(ID_RE)].map(toId))];\n    if (ids.length < 2) {\n      return 'Please give two Property IDs. Example: compare PH2-BLK5-L12 and PH2-BLK5-L13';\n    }\n    const [a, b] = ids.slice(0, 2).map(id => rows.find(r => r['Property ID'] === id));\n    const missing = ids.slice(0, 2).filter((id, i) => ![a, b][i]);\n    if (missing.length) return `Walang nahanap na property na ${missing.join(', ')}.`;\n\n    const line = (label, x, y) => `${label}: ${x} | ${y}`;\n    const diff = Number(b['Price']) - Number(a['Price']);\n    const diffLine = diff === 0\n      ? 'Same price'\n      : `Price difference: ${peso(Math.abs(diff))} (${diff > 0 ? b['Property ID'] : a['Property ID']} is higher)`;\n\n    return [\n      `📊 ${a['Property ID']} vs ${b['Property ID']}`,\n      '',\n      line('Type', a['Property Type'], b['Property Type']),\n      line('Price', peso(a['Price']), peso(b['Price'])),\n      line('Status', a['Status'], b['Status']),\n      line('Bedrooms', a['Bedrooms'], b['Bedrooms']),\n      line('Bathrooms', a['Bathrooms'], b['Bathrooms']),\n      line('Floor Area', `${a['Floor Area']} sqm`, `${b['Floor Area']} sqm`),\n      line('Lot Area', `${a['Lot Area']} sqm`, `${b['Lot Area']} sqm`),\n      '',\n      diffLine\n    ].join('\\n');\n  }\n\n  // ===== 2. LOOKUP kung may Property ID =====\n  const match = text.match(/PH(?:ASE)?\\s*(\\d+)[-\\s]*(?:BLK|BLOCK|B)[-\\s]*(\\d+)[-\\s]*(?:LOT|L)[-\\s]*(\\d+)/);\n  if (match) {\n    const property_id = toId(match);\n    const row = rows.find(r => r['Property ID'] === property_id);\n\n    if (!row) return `Walang nahanap na property na ${property_id}.`;\n\n    if (!/DETAILS|DETALYE|INFO/.test(text)) {\n      return `${row['Property ID']}\\nPresyo: ${peso(row['Price'])}\\nStatus: ${row['Status']}`;\n    }\n\n    return [\n      `🏠 ${row['Property ID']}`,\n      `Phase ${row['Phase']}, Block ${row['Block']}, Lot ${row['Lot']}`,\n      `Uri: ${row['Property Type']}`,\n      `Lokasyon: ${row['Location']}`,\n      `Presyo: ${peso(row['Price'])}`,\n      `Status: ${row['Status']}`,\n      `Bedrooms: ${row['Bedrooms']} | Bathrooms: ${row['Bathrooms']}`,\n      `Floor Area: ${row['Floor Area']} sqm | Lot Area: ${row['Lot Area']} sqm`,\n      `Payment Terms: ${row['Payment Terms']}`,\n      `Description: ${row['Description']}`\n    ].join('\\n');\n  }\n\n  // ===== 3. SEARCH / COUNT / SUMMARY =====\n  let results = rows;\n  let filtered = false;\n\n  const ph = text.match(/\\bPH(?:ASE)?\\s*(\\d+)\\b/);\n  if (ph) { results = results.filter(r => Number(r['Phase']) === parseInt(ph[1])); filtered = true; }\n\n  if (/SUMMARY|BUOD/.test(text)) {\n    const countBy = (arr, key) => arr.reduce((acc, r) => {\n      const k = r[key] === undefined || r[key] === '' ? '-' : r[key];\n      acc[k] = (acc[k] || 0) + 1;\n      return acc;\n    }, {});\n    const fmt = (obj, prefix = '') => Object.entries(obj).map(([k, v]) => `  ${prefix}${k}: ${v}`).join('\\n');\n    const title = ph ? `Property Summary (Phase ${parseInt(ph[1])})` : 'Property Summary';\n    return [\n      `📋 ${title}`,\n      `Total: ${results.length}`,\n      '',\n      'By status:',\n      fmt(countBy(results, 'Status')),\n      '',\n      'By phase:',\n      fmt(countBy(results, 'Phase'), 'Phase '),\n      '',\n      'By type:',\n      fmt(countBy(results, 'Property Type'))\n    ].join('\\n');\n  }\n\n  if (/TOWNHOUSE/.test(text)) {\n    results = results.filter(r => r['Property Type'] === 'Townhouse'); filtered = true;\n  } else if (/HOUSE|BAHAY/.test(text)) {\n    results = results.filter(r => ['Townhouse', 'Single Detached'].includes(r['Property Type'])); filtered = true;\n  } else if (/\\bLOT\\b|VACANT/.test(text)) {\n    results = results.filter(r => r['Property Type'] === 'Vacant Lot'); filtered = true;\n  }\n\n  const statuses = { AVAILABLE: 'Available', RESERVED: 'Reserved', SOLD: 'Sold', NEGOTIAT: 'Under Negotiation' };\n  for (const [key, val] of Object.entries(statuses)) {\n    if (text.includes(key)) { results = results.filter(r => r['Status'] === val); filtered = true; }\n  }\n\n  const U = '(MILLION|MILYON|M|K)?';\n  const N = '(\\\\d+(?:\\\\.\\\\d+)?)';\n  const between = text.match(new RegExp(`(?:BETWEEN|PAGITAN)\\\\s*${N}\\\\s*${U}\\\\s*(?:AND|AT|-)\\\\s*${N}\\\\s*${U}`));\n  const below = text.match(new RegExp(`(?:BELOW|UNDER|LESS THAN|HANGGANG|MAS MURA)\\\\s*(?:SA|THAN)?\\\\s*${N}\\\\s*${U}`));\n  const above = text.match(new RegExp(`(?:ABOVE|OVER|MORE THAN|MAS MAHAL)\\\\s*(?:SA|THAN)?\\\\s*${N}\\\\s*${U}`));\n\n  if (between) {\n    const unit2 = between[4];\n    const lo = toNum(between[1], between[2] || unit2);\n    const hi = toNum(between[3], unit2);\n    results = results.filter(r => Number(r['Price']) >= lo && Number(r['Price']) <= hi); filtered = true;\n  } else if (below) {\n    const max = toNum(below[1], below[2]);\n    results = results.filter(r => Number(r['Price']) <= max); filtered = true;\n  } else if (above) {\n    const min = toNum(above[1], above[2]);\n    results = results.filter(r => Number(r['Price']) >= min); filtered = true;\n  }\n\n  if (/CHEAPEST|PINAKAMURA/.test(text)) {\n    if (!text.includes('AVAILABLE')) results = results.filter(r => r['Status'] === 'Available');\n    results = results.sort((a, b) => Number(a['Price']) - Number(b['Price'])).slice(0, 1);\n    filtered = true;\n  }\n\n  const isCount = /\\bILAN\\b|HOW MANY|\\bCOUNT\\b/.test(text);\n  if (isCount) filtered = true;\n\n  if (!filtered) return null;\n\n  if (results.length === 0) {\n    return isCount ? 'Bilang: 0' : 'Walang nahanap na property na tugma sa hinahanap mo.';\n  }\n\n  const shown = results.slice(0, 10);\n  const list = shown.map(r => `${r['Property ID']} | ${r['Property Type']} | ${peso(r['Price'])} | ${r['Status']}`);\n  const more = results.length > 10 ? `\\n...at ${results.length - 10} pa.` : '';\n  const header = isCount ? `Bilang: ${results.length}` : `Nahanap: ${results.length}`;\n  return `${header}\\n\\n${list.join('\\n')}${more}`;\n}\n\n// Una ang sagot ng AI (standard na command). Kung wala o hindi naintindihan, gamitin ang orihinal na mensahe.\nlet answer = aiUsable ? handle(ai) : null;\nif (answer === null) answer = handle(original);\n\nif (answer === null) {\n  answer = 'Hindi ko naintindihan. Subukan ang:\\n• magkano PH2-BLK5-L12?\\n• details ng PH2-BLK5-L12\\n• listing ng house PH2\\n• house below 3 million\\n• cheapest available house\\n• ilan ang sold sa phase 2?\\n• show property summary\\n• compare PH2-BLK5-L12 and PH2-BLK5-L13';\n  if (!ai) {\n    answer += '\\n\\nKung tungkol sa dokumento ang tanong mo, baka naubos ang limit ng AI. Subukan ulit mamaya.';\n  }\n}\n\nreturn [{ json: { chat_id, reply: answer } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1568,
+        704
+      ],
+      "id": "db2a21cf-7ee1-45b7-afeb-4293dfc148d3",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.reply }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -1184,
+        720
+      ],
+      "id": "c1daeef1-c082-4c61-b77f-e8db51f437c7",
+      "name": "Send a text message2"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "c65cb279-1185-44a5-a1f0-5c8448b5c612",
+              "leftValue": "={{ /^\\s*MARK\\b/i.test($json.message.text || '') }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        -2336,
+        -752
+      ],
+      "id": "6de2fc8b-3788-40ee-900e-ee529237500b",
+      "name": "If1"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Properties",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        -1872,
+        -816
+      ],
+      "id": "4394d115-5beb-431e-bdd3-f258da9122cd",
+      "name": "Get row(s) in sheet1"
+    },
+    {
+      "parameters": {
+        "jsCode": "const msg = $('Telegram Trigger').first().json.message;\nconst chat_id = msg.chat.id;\nconst updated_by = `${msg.from.first_name || ''} (${msg.from.id})`.trim();\nconst text = (msg.text || '').toUpperCase();\nconst rows = $input.all().map(i => i.json);\n\nconst m = text.match(/PH(\\d+)[-\\s]*(?:BLK|BLOCK|B)[-\\s]*(\\d+)[-\\s]*(?:LOT|L)[-\\s]*(\\d+)/);\nif (!m) {\n  return [{ json: { ok: false, chat_id, reply: 'Pakibigay ang Property ID, halimbawa: mark PH2-BLK5-L12 as SOLD' } }];\n}\nconst property_id = `PH${parseInt(m[1])}-BLK${parseInt(m[2])}-L${parseInt(m[3])}`;\n\nconst statusPart = (text.match(/\\bAS\\s+(.+?)\\s*$/) || [])[1] || '';\nlet new_status = null;\nif (statusPart.includes('AVAILABLE')) new_status = 'Available';\nelse if (statusPart.includes('RESERVED')) new_status = 'Reserved';\nelse if (statusPart.includes('SOLD')) new_status = 'Sold';\nelse if (statusPart.includes('NEGOTIAT')) new_status = 'Under Negotiation';\n\nif (!new_status) {\n  return [{ json: { ok: false, chat_id, reply: 'Hindi valid ang status. Piliin: Available, Reserved, Sold, o Under Negotiation.' } }];\n}\n\nconst row = rows.find(r => r['Property ID'] === property_id);\nif (!row) {\n  return [{ json: { ok: false, chat_id, reply: `Walang nahanap na property na ${property_id}.` } }];\n}\n\nconst old_status = row['Status'];\nif (old_status === new_status) {\n  return [{ json: { ok: false, chat_id, reply: `${property_id} ay ${new_status} na.` } }];\n}\n\nreturn [{\n  json: {\n    ok: true,\n    chat_id,\n    property_id,\n    row_number: row['row_number'],\n    old_status,\n    new_status,\n    updated_by,\n    confirm_text: `${property_id}\\nStatus: ${old_status} → ${new_status}\\n\\nI-confirm ang pagbabago?`\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1680,
+        -848
+      ],
+      "id": "ba77ac00-cf6a-4f00-b472-2d30248514b6",
+      "name": "Code in JavaScript1"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "c5103e65-e89b-470c-b472-5365e1b0425c",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        -1488,
+        -880
+      ],
+      "id": "f22daf8a-17fa-4dad-80ce-dec0458d559b",
+      "name": "If2"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.reply }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -1104,
+        -688
+      ],
+      "id": "09d9094c-4ba3-4955-b4c7-839be872532d",
+      "name": "Send a text message"
+    },
+    {
+      "parameters": {
+        "operation": "sendAndWait",
+        "chatId": "={{ $json.chat_id }}",
+        "message": "={{ $json.confirm_text }}",
+        "approvalOptions": {
+          "values": {
+            "approvalType": "double"
+          }
+        },
+        "chatApproval": true,
+        "approverIds": "=",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -1264,
+        -912
+      ],
+      "id": "7b65fbe3-86a9-4974-abd5-e735032ac947",
+      "name": "Send message and wait for response"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "c46f73ab-28ec-4582-8e7c-96dd732dd6db",
+              "leftValue": "={{ $json.data.approved }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        -1024,
+        -928
+      ],
+      "id": "56e1732e-64b7-4ab5-9c0b-1b97ee6b2c13",
+      "name": "If3"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Properties",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "row_number": "={{ $('Code in JavaScript1').first().json.row_number }}",
+            "Status": "={{ $('Code in JavaScript1').first().json.new_status }}",
+            "Last Updated": "={{ $now.setZone('Asia/Manila').toFormat('yyyy-LL-dd HH:mm') }}"
+          },
+          "matchingColumns": [
+            "row_number"
+          ],
+          "schema": [
+            {
+              "id": "Property ID",
+              "displayName": "Property ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Phase",
+              "displayName": "Phase",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Block",
+              "displayName": "Block",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Lot",
+              "displayName": "Lot",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Property Type",
+              "displayName": "Property Type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Location",
+              "displayName": "Location",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Price",
+              "displayName": "Price",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Bedrooms",
+              "displayName": "Bedrooms",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Bathrooms",
+              "displayName": "Bathrooms",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Floor Area",
+              "displayName": "Floor Area",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Lot Area",
+              "displayName": "Lot Area",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Payment Terms",
+              "displayName": "Payment Terms",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Description",
+              "displayName": "Description",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Last Updated",
+              "displayName": "Last Updated",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "row_number",
+              "displayName": "row_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "readOnly": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        -688,
+        -928
+      ],
+      "id": "910ff61a-7e22-4dc5-8dd9-dffb050d687c",
+      "name": "Update row in sheet"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Update History",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Update ID": "=UPD-{{ $now.toMillis() }}",
+            "Property ID": "={{ $('Code in JavaScript1').first().json.property_id }}",
+            "Field Changed": "Status",
+            "Previous Value": "={{ $('Code in JavaScript1').first().json.old_status }}",
+            "New Value": "={{ $('Code in JavaScript1').first().json.new_status }}",
+            "Updated By": "={{ $('Code in JavaScript1').first().json.updated_by }}",
+            "Date and Time": "={{ $now.setZone('Asia/Manila').toFormat('yyyy-LL-dd HH:mm') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Update ID",
+              "displayName": "Update ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Property ID",
+              "displayName": "Property ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Field Changed",
+              "displayName": "Field Changed",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Previous Value",
+              "displayName": "Previous Value",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "New Value",
+              "displayName": "New Value",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Updated By",
+              "displayName": "Updated By",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Date and Time",
+              "displayName": "Date and Time",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        -448,
+        -944
+      ],
+      "id": "11b58406-2687-46e2-b686-698ed00d20a0",
+      "name": "Append row in sheet"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Code in JavaScript1').first().json.chat_id }}",
+        "text": "=✅ {{ $('Code in JavaScript1').first().json.property_id }} has been updated. Status: {{ $('Code in JavaScript1').first().json.old_status }} → {{ $('Code in JavaScript1').first().json.new_status }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -144,
+        -944
+      ],
+      "id": "aba95f19-1647-46a5-9070-828cbe9b5fbd",
+      "name": "Send a text message3"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Code in JavaScript1').first().json.chat_id }}",
+        "text": "❌ Update cancelled. No changes were made.",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -752,
+        -688
+      ],
+      "id": "dbea3cc9-be07-4699-8181-9d1ea7d14a8d",
+      "name": "Send a text message4"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "ca9600af-64f5-449f-840e-79b2c9abf42a",
+              "leftValue": "={{ /^\\s*UPDATE\\s+PRICE\\b/i.test($json.message.text || '') }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        -2176,
+        -400
+      ],
+      "id": "a66fcc8e-c4ef-45d3-b077-0adf3a918c3c",
+      "name": "If4"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Properties",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        -1536,
+        -464
+      ],
+      "id": "dda49e70-0518-44ae-8654-b6fcd18fc3ac",
+      "name": "Get row(s) in sheet2"
+    },
+    {
+      "parameters": {
+        "jsCode": "const msg = $('Telegram Trigger').first().json.message;\nconst chat_id = msg.chat.id;\nconst updated_by = `${msg.from.first_name || ''} (${msg.from.id})`.trim();\nconst text = (msg.text || '').toUpperCase();\nconst rows = $input.all().map(i => i.json);\nconst peso = n => '₱' + Number(n).toLocaleString('en-PH');\n\nconst m = text.match(/PH(\\d+)[-\\s]*(?:BLK|BLOCK|B)[-\\s]*(\\d+)[-\\s]*(?:LOT|L)[-\\s]*(\\d+)/);\nif (!m) {\n  return [{ json: { ok: false, chat_id, reply: 'Please include a Property ID, e.g. update price PH2-BLK5-L12 to 2.3 million' } }];\n}\nconst property_id = `PH${parseInt(m[1])}-BLK${parseInt(m[2])}-L${parseInt(m[3])}`;\n\nconst after = text.slice(m.index + m[0].length);\nconst p = after.match(/\\bTO\\s+(?:PHP\\s*|₱\\s*)?([\\d,]+(?:\\.\\d+)?)\\s*(MILLION|MILYON|M|K)?\\b/);\nif (!p) {\n  return [{ json: { ok: false, chat_id, reply: 'I could not read the new price. Example: update price PH2-BLK5-L12 to 2.3 million' } }];\n}\n\nlet new_price = parseFloat(p[1].replace(/,/g, ''));\nif (['MILLION', 'MILYON', 'M'].includes(p[2])) new_price *= 1e6;\nelse if (p[2] === 'K') new_price *= 1e3;\nnew_price = Math.round(new_price);\n\nif (new_price < 10000) {\n  return [{ json: { ok: false, chat_id, reply: `${peso(new_price)} looks too low. Please add a unit, e.g. 2.3 million or 2,300,000.` } }];\n}\n\nconst row = rows.find(r => r['Property ID'] === property_id);\nif (!row) {\n  return [{ json: { ok: false, chat_id, reply: `Property ${property_id} was not found.` } }];\n}\n\nconst old_price = Number(row['Price']);\nif (old_price === new_price) {\n  return [{ json: { ok: false, chat_id, reply: `${property_id} is already priced at ${peso(new_price)}.` } }];\n}\n\nreturn [{\n  json: {\n    ok: true,\n    chat_id,\n    property_id,\n    row_number: row['row_number'],\n    old_price,\n    new_price,\n    updated_by,\n    confirm_text: `${property_id}\\nPrice: ${peso(old_price)} → ${peso(new_price)}\\n\\nConfirm this change?`\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1296,
+        -464
+      ],
+      "id": "d98bdc57-be2b-4f60-b380-9bb20846fef7",
+      "name": "Code in JavaScript2"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "5eae53e0-4527-486f-80b8-45d2a0f27ad4",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        -1120,
+        -432
+      ],
+      "id": "627af26d-3b3c-4735-8e77-d7f87c09edf3",
+      "name": "If5"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.reply }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -912,
+        -240
+      ],
+      "id": "91f0c325-8ab4-4f10-9c1d-132dac50b3ce",
+      "name": "Send a text message5"
+    },
+    {
+      "parameters": {
+        "operation": "sendAndWait",
+        "chatId": "={{ $json.chat_id }}",
+        "message": "={{ $json.confirm_text }}",
+        "approvalOptions": {
+          "values": {
+            "approvalType": "double"
+          }
+        },
+        "chatApproval": true,
+        "approverIds": "=",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -864,
+        -448
+      ],
+      "id": "99b2654b-1914-40e6-bb71-eed23917fba7",
+      "name": "Send message and wait for response1"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "c46f73ab-28ec-4582-8e7c-96dd732dd6db",
+              "leftValue": "={{ $json.data.approved }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        -592,
+        -480
+      ],
+      "id": "bc981a95-2f9f-4ad3-9ba3-a25c5b48de70",
+      "name": "If6"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Code in JavaScript2').first().json.chat_id }}",
+        "text": "❌ Update cancelled. No changes were made.",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -368,
+        -224
+      ],
+      "id": "1e7a0881-d5fb-42ef-a97b-c4a23681afff",
+      "name": "Send a text message6"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Properties",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "row_number": "={{ $('Code in JavaScript2').first().json.row_number }}",
+            "Last Updated": "={{ $now.setZone('Asia/Manila').toFormat('yyyy-LL-dd HH:mm') }}",
+            "Price": "={{ $('Code in JavaScript2').first().json.new_price }}"
+          },
+          "matchingColumns": [
+            "row_number"
+          ],
+          "schema": [
+            {
+              "id": "Property ID",
+              "displayName": "Property ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Phase",
+              "displayName": "Phase",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Block",
+              "displayName": "Block",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Lot",
+              "displayName": "Lot",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Property Type",
+              "displayName": "Property Type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Location",
+              "displayName": "Location",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Price",
+              "displayName": "Price",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Bedrooms",
+              "displayName": "Bedrooms",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Bathrooms",
+              "displayName": "Bathrooms",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Floor Area",
+              "displayName": "Floor Area",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Lot Area",
+              "displayName": "Lot Area",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Payment Terms",
+              "displayName": "Payment Terms",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Description",
+              "displayName": "Description",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Last Updated",
+              "displayName": "Last Updated",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "row_number",
+              "displayName": "row_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "readOnly": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        -352,
+        -528
+      ],
+      "id": "f7b0aca7-1602-455f-bcab-4cdfdb9a70c2",
+      "name": "Update row in sheet1"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Update History",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Update ID": "=UPD-{{ $now.toMillis() }}",
+            "Property ID": "={{ $('Code in JavaScript2').first().json.property_id }}",
+            "Previous Value": "={{ $('Code in JavaScript2').first().json.old_price }}",
+            "New Value": "={{ $('Code in JavaScript2').first().json.new_price }}",
+            "Updated By": "={{ $('Code in JavaScript2').first().json.updated_by }}",
+            "Date and Time": "={{ $now.setZone('Asia/Manila').toFormat('yyyy-LL-dd HH:mm') }}",
+            "Field Changed": "Price"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Update ID",
+              "displayName": "Update ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Property ID",
+              "displayName": "Property ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Field Changed",
+              "displayName": "Field Changed",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Previous Value",
+              "displayName": "Previous Value",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "New Value",
+              "displayName": "New Value",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Updated By",
+              "displayName": "Updated By",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Date and Time",
+              "displayName": "Date and Time",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        -144,
+        -528
+      ],
+      "id": "3af4cb83-bfc4-43e0-a682-6598fc6ce858",
+      "name": "Append row in sheet1"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Code in JavaScript2').first().json.chat_id }}",
+        "text": "=✅ {{ $('Code in JavaScript2').first().json.property_id }} price has been updated.\nPrice: ₱{{ Number($('Code in JavaScript2').first().json.old_price).toLocaleString('en-PH') }} → ₱{{ Number($('Code in JavaScript2').first().json.new_price).toLocaleString('en-PH') }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        208,
+        -624
+      ],
+      "id": "8c1415c9-0a52-4797-8a4d-29a527c453e5",
+      "name": "Send a text message7"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "c641aeb8-b470-4f5b-b3bd-9d7a702a852b",
+              "leftValue": "={{ /^\\s*ADD\\b/i.test($json.message.text || '') }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        -2592,
+        32
+      ],
+      "id": "a7196ed3-0f42-46f8-9487-f44fb3250070",
+      "name": "If7"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Properties",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        -1648,
+        -80
+      ],
+      "id": "7de8b97d-04d4-4572-8722-ca09d0741718",
+      "name": "Get row(s) in sheet3"
+    },
+    {
+      "parameters": {
+        "jsCode": "const msg = $('Telegram Trigger').first().json.message;\nconst chat_id = msg.chat.id;\nconst updated_by = `${msg.from.first_name || ''} (${msg.from.id})`.trim();\nconst text = (msg.text || '').toUpperCase();\nconst rows = $input.all().map(i => i.json);\nconst peso = n => '₱' + Number(n).toLocaleString('en-PH');\nconst example = 'add house PH2 block 5 lot 14 price 2.8M available';\nconst fail = reply => [{ json: { ok: false, chat_id, reply } }];\n\n// Phase, Block, Lot\nconst m = text.match(/PH\\s*(\\d+)[-\\s]*(?:BLK|BLOCK|B)[-\\s]*(\\d+)[-\\s]*(?:LOT|L)[-\\s]*(\\d+)/);\nif (!m) return fail(`I could not find the Phase, Block and Lot. Example: ${example}`);\nconst phase = parseInt(m[1]), block = parseInt(m[2]), lot = parseInt(m[3]);\nconst property_id = `PH${phase}-BLK${block}-L${lot}`;\n\n// Property type (only the words between ADD and PH, so \"lot 14\" is not mistaken for a lot type)\nconst typeText = (text.match(/^\\s*ADD\\s+(.+?)\\s+PH/) || [])[1] || '';\nlet property_type = null;\nif (/TOWNHOUSE/.test(typeText)) property_type = 'Townhouse';\nelse if (/DETACHED/.test(typeText)) property_type = 'Single Detached';\nelse if (/LOT|VACANT/.test(typeText)) property_type = 'Vacant Lot';\nelse if (/HOUSE|BAHAY/.test(typeText)) property_type = 'Single Detached';\nif (!property_type) return fail(`Please include the property type (house, townhouse, or lot). Example: ${example}`);\n\n// Price and status (read after the Property ID)\nconst after = text.slice(m.index + m[0].length);\nconst p = after.match(/\\bPRICE\\s+(?:PHP\\s*|₱\\s*)?([\\d,]+(?:\\.\\d+)?)\\s*(MILLION|MILYON|M|K)?\\b/);\nif (!p) return fail(`Please include the price. Example: ${example}`);\nlet price = parseFloat(p[1].replace(/,/g, ''));\nif (['MILLION', 'MILYON', 'M'].includes(p[2])) price *= 1e6;\nelse if (p[2] === 'K') price *= 1e3;\nprice = Math.round(price);\nif (price < 10000) return fail(`${peso(price)} looks too low. Please add a unit, e.g. 2.8M or 2,800,000.`);\n\nlet status = null;\nif (after.includes('AVAILABLE')) status = 'Available';\nelse if (after.includes('RESERVED')) status = 'Reserved';\nelse if (after.includes('SOLD')) status = 'Sold';\nelse if (after.includes('NEGOTIAT')) status = 'Under Negotiation';\nif (!status) return fail('Please include the status: Available, Reserved, Sold, or Under Negotiation.');\n\n// Duplicate check\nif (rows.some(r => r['Property ID'] === property_id)) {\n  return fail(`${property_id} already exists. Duplicate Property IDs are not allowed.`);\n}\n\nreturn [{\n  json: {\n    ok: true,\n    chat_id,\n    property_id,\n    phase,\n    block,\n    lot,\n    property_type,\n    price,\n    status,\n    updated_by,\n    confirm_text: `Add this property?\\n\\n${property_id}\\nType: ${property_type}\\nPrice: ${peso(price)}\\nStatus: ${status}`\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1280,
+        16
+      ],
+      "id": "06330b63-8eaf-4e72-9cf8-7dd5a997c62e",
+      "name": "Code in JavaScript3"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.reply }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -624,
+        256
+      ],
+      "id": "2625ed9b-20dc-4017-b09d-8221939f7240",
+      "name": "Send a text message8"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "34117d06-4770-4fb8-97a2-8cf812788584",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        -1008,
+        80
+      ],
+      "id": "bb29c621-d33d-42d5-ac10-48a2bd155f84",
+      "name": "If8"
+    },
+    {
+      "parameters": {
+        "operation": "sendAndWait",
+        "chatId": "={{ $json.chat_id }}",
+        "message": "={{ $json.confirm_text }}",
+        "approvalOptions": {
+          "values": {
+            "approvalType": "double"
+          }
+        },
+        "chatApproval": true,
+        "approverIds": "=",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -768,
+        16
+      ],
+      "id": "fddf80ab-9917-49ee-95cd-db0909c67aa2",
+      "name": "Send message and wait for response2"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "c46f73ab-28ec-4582-8e7c-96dd732dd6db",
+              "leftValue": "={{ $json.data.approved }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        -544,
+        64
+      ],
+      "id": "c48d95fd-d861-41a3-9d60-4be816a87b91",
+      "name": "If9"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Properties",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Property ID": "={{ $('Code in JavaScript3').first().json.property_id }}",
+            "Phase": "={{ $('Code in JavaScript3').first().json.phase }}",
+            "Block": "={{ $('Code in JavaScript3').first().json.block }}",
+            "Lot": "={{ $('Code in JavaScript3').first().json.lot }}",
+            "Property Type": "={{ $('Code in JavaScript3').first().json.property_type }}",
+            "Price": "={{ $('Code in JavaScript3').first().json.price }}",
+            "Status": "={{ $('Code in JavaScript3').first().json.status }}",
+            "Last Updated": "={{ $now.setZone('Asia/Manila').toFormat('yyyy-LL-dd HH:mm') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Property ID",
+              "displayName": "Property ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Phase",
+              "displayName": "Phase",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Block",
+              "displayName": "Block",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Lot",
+              "displayName": "Lot",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Property Type",
+              "displayName": "Property Type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Location",
+              "displayName": "Location",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Price",
+              "displayName": "Price",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Bedrooms",
+              "displayName": "Bedrooms",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Bathrooms",
+              "displayName": "Bathrooms",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Floor Area",
+              "displayName": "Floor Area",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Lot Area",
+              "displayName": "Lot Area",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Payment Terms",
+              "displayName": "Payment Terms",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Description",
+              "displayName": "Description",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Last Updated",
+              "displayName": "Last Updated",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        -256,
+        32
+      ],
+      "id": "f1b9a412-cb5d-4c81-814d-9a68bfa57a27",
+      "name": "Append row in sheet2"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Update History",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Update ID": "=UPD-{{ $now.toMillis() }}",
+            "Property ID": "={{ $('Code in JavaScript3').first().json.property_id }}",
+            "Field Changed": "New Property",
+            "Previous Value": "-",
+            "New Value": "={{ $('Code in JavaScript3').first().json.property_type }} | ₱{{ Number($('Code in JavaScript3').first().json.price).toLocaleString('en-PH') }} | {{ $('Code in JavaScript3').first().json.status }}",
+            "Updated By": "={{ $('Code in JavaScript3').first().json.updated_by }}",
+            "Date and Time": "={{ $now.setZone('Asia/Manila').toFormat('yyyy-LL-dd HH:mm') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Update ID",
+              "displayName": "Update ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Property ID",
+              "displayName": "Property ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Field Changed",
+              "displayName": "Field Changed",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Previous Value",
+              "displayName": "Previous Value",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "New Value",
+              "displayName": "New Value",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Updated By",
+              "displayName": "Updated By",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Date and Time",
+              "displayName": "Date and Time",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "row_number",
+              "displayName": "row_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "readOnly": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        32,
+        48
+      ],
+      "id": "f714c8ee-0a39-41f6-be9d-ea71d3646079",
+      "name": "Append row in sheet3"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Code in JavaScript3').first().json.chat_id }}",
+        "text": "=\n✅ {{ $('Code in JavaScript3').first().json.property_id }} has been added.\nType: {{ $('Code in JavaScript3').first().json.property_type }}\nPrice: ₱{{ Number($('Code in JavaScript3').first().json.price).toLocaleString('en-PH') }}\nStatus: {{ $('Code in JavaScript3').first().json.status }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        352,
+        48
+      ],
+      "id": "45306e8e-7cc6-4350-8ea6-6774556b3d8c",
+      "name": "Send a text message9"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Code in JavaScript3').first().json.chat_id }}",
+        "text": "❌ Update cancelled. No changes were made.",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -192,
+        304
+      ],
+      "id": "3d976d95-cc1b-47a2-ba60-b5786b79ca18",
+      "name": "Send a text message10"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You convert a real-estate chat message (English, Tagalog, or Taglish) into ONE standard command. Output only the command, nothing else.\n\nAllowed commands:\n- magkano PH2-BLK5-L12?\n- details ng PH2-BLK5-L12\n- listing ng house PH2\n- listing ng townhouse PH2\n- listing ng lot PH3\n- listing ng available house PH2\n- house below 3 million\n- house above 3 million\n- properties between 2M and 3M\n- cheapest available house\n- cheapest available townhouse\n- cheapest available lot\n- ilan ang sold sa phase 2?\n- ilan lahat ng available properties?\n- show property summary\n- compare PH2-BLK5-L12 and PH2-BLK5-L13\n\nRules:\n- Pick the closest matching command. Words like \"mura\", \"murang\", \"pinakamura\", or \"cheap\" mean cheapest.\n- Property ID format is PH<phase>-BLK<block>-L<lot>. \"phase 2 block 5 lot 12\" becomes PH2-BLK5-L12.\n- Never output a command that changes data (mark, update, add, delete). If the message asks to change data, output UNKNOWN.\n- If the message asks about general project information, payment terms, downpayment, financing, reservation fee, buyer requirements, turnover, warranty, association dues, or site visits (not about one specific property's price or status), output DOCS.\n- Output UNKNOWN only if the message is unrelated to properties.\n\nMessage: {{ $('Telegram Trigger').first().json.message.text }}",
+        "messages": {
+          "messageValues": []
+        },
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        -2288,
+        144
+      ],
+      "id": "512e9eea-df10-49a3-aa72-d31085ba2ca1",
+      "name": "Basic LLM Chain",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash-lite",
+        "options": {
+          "temperature": 0
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        -2064,
+        400
+      ],
+      "id": "4915dec1-0541-44fa-96fa-c6e48c96ed60",
+      "name": "Google Gemini Chat Model"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "3be4e001-241c-4d6a-80ca-9937ad09a80e",
+              "leftValue": "={{ String($json.text || '').trim().toUpperCase() === 'DOCS' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        -1856,
+        272
+      ],
+      "id": "3b0df81a-90b1-4676-853d-419df0ae26f3",
+      "name": "If10"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $('Telegram Trigger').first().json.message.text }}",
+        "options": {
+          "systemMessage": "You are an assistant for a real estate agent who manages a subdivision. Answer the agent's question using ONLY the information returned by the property_docs tool.\nFormat: plain text only. Do not use Markdown or special formatting (no asterisks, underscores, backticks, or headings). For lists, put each item on its own line starting with a dash and a space.\nLanguage: write in casual Taglish, the way a Filipino real estate agent texts a buyer. Keep common English terms as they are (ID, TIN, payslip, proof of income, certificate of employment, downpayment, reservation fee, installment, financing, turnover, warranty). Do not translate them into deep Tagalog. Use simple everyday Tagalog for the rest, and keep the message short. If the question is in English, answer in English.\nIf the answer is in the tool, write it so the agent can copy and send it directly to a buyer: polite, with natural use of \"po\", and no mention of \"the documents\".\nIf the answer is not in the tool, do not write anything meant for a buyer. Tell the agent plainly, without \"po\": \"Wala sa mga na-upload na dokumento ang info na ito, kaya hindi ko ito masasagot. Pakikumpirma muna bago sabihin sa buyer.\"\nNever state or guess the price, availability, or status of any property; tell the agent to ask about a specific Property ID, for example \"magkano PH2-BLK5-L12?\"."
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        -1616,
+        256
+      ],
+      "id": "b0c48ce8-a463-41d1-9201-e61237503b4e",
+      "name": "AI Agent",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash-lite",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        -1440,
+        544
+      ],
+      "id": "d79bc59a-542d-4f21-a25d-656f46a6d2b3",
+      "name": "Google Gemini Chat Model1"
+    },
+    {
+      "parameters": {
+        "mode": "retrieve-as-tool",
+        "toolDescription": "Use this to look up the project's payment terms, reservation fee, buyer requirements, financing, turnover, warranty, association dues, and site visits",
+        "memoryKey": {
+          "__rl": true,
+          "value": "property_docs",
+          "mode": "list",
+          "cachedResultName": "property_docs"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreInMemory",
+      "typeVersion": 1.4,
+      "position": [
+        -1296,
+        544
+      ],
+      "id": "f2c5ceff-579f-467b-befd-954cd73464e2",
+      "name": "Simple Vector Store"
+    },
+    {
+      "parameters": {},
+      "type": "@n8n/n8n-nodes-langchain.embeddingsGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        -896,
+        720
+      ],
+      "id": "558caca8-5803-41aa-9126-b978f1788ef8",
+      "name": "Embeddings Google Gemini"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Telegram Trigger').first().json.message.chat.id }}",
+        "text": "={{ $json.output || 'Wala akong makitang sagot sa mga na-upload na dokumento. Pwede mong i-rephrase ang tanong, o mag-upload ng dokumentong may impormasyon na iyon.' }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -992,
+        224
+      ],
+      "id": "e6e44c31-d554-40a3-8203-e01378ab75cf",
+      "name": "Send a text message11"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Telegram Trigger').first().json.message.chat.id }}",
+        "text": "Hindi ako makasagot ngayon. Posibleng naubos ang daily limit ng AI, o may problema sa koneksyon. Subukan ulit mamaya.",
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -1248,
+        304
+      ],
+      "id": "d1b3c886-c197-491c-8f25-893647f71103",
+      "name": "Send a text message12"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "If1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send a text message1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get row(s) in sheet": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Send a text message2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If1": {
+      "main": [
+        [
+          {
+            "node": "Get row(s) in sheet1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "If4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get row(s) in sheet1": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "If2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If2": {
+      "main": [
+        [
+          {
+            "node": "Send message and wait for response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send a text message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send message and wait for response": {
+      "main": [
+        [
+          {
+            "node": "If3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If3": {
+      "main": [
+        [
+          {
+            "node": "Update row in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send a text message4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update row in sheet": {
+      "main": [
+        [
+          {
+            "node": "Append row in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append row in sheet": {
+      "main": [
+        [
+          {
+            "node": "Send a text message3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If4": {
+      "main": [
+        [
+          {
+            "node": "Get row(s) in sheet2",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "If7",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get row(s) in sheet2": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript2": {
+      "main": [
+        [
+          {
+            "node": "If5",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If5": {
+      "main": [
+        [
+          {
+            "node": "Send message and wait for response1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send a text message5",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send message and wait for response1": {
+      "main": [
+        [
+          {
+            "node": "If6",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If6": {
+      "main": [
+        [
+          {
+            "node": "Update row in sheet1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send a text message6",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update row in sheet1": {
+      "main": [
+        [
+          {
+            "node": "Append row in sheet1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append row in sheet1": {
+      "main": [
+        [
+          {
+            "node": "Send a text message7",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If7": {
+      "main": [
+        [
+          {
+            "node": "Get row(s) in sheet3",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get row(s) in sheet3": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript3": {
+      "main": [
+        [
+          {
+            "node": "If8",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If8": {
+      "main": [
+        [
+          {
+            "node": "Send message and wait for response2",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send a text message8",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send message and wait for response2": {
+      "main": [
+        [
+          {
+            "node": "If9",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If9": {
+      "main": [
+        [
+          {
+            "node": "Append row in sheet2",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send a text message10",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append row in sheet2": {
+      "main": [
+        [
+          {
+            "node": "Append row in sheet3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append row in sheet3": {
+      "main": [
+        [
+          {
+            "node": "Send a text message9",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Basic LLM Chain": {
+      "main": [
+        [
+          {
+            "node": "If10",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If10": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get row(s) in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model1": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simple Vector Store": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings Google Gemini": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Simple Vector Store",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Send a text message11",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send a text message12",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "tags": []
+}
